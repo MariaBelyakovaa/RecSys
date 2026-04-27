@@ -112,7 +112,7 @@ print(f"В среднем {np.mean(part_unique)*100:.1f}% товаров в се
 
 counts = list(a.values())
 rare = sum(1 for i in counts if i <= 10)
-rare_view = sum(1 for k, v in a.items() if v <= 10)
+rare_view = sum(v for k, v in a.items() if v <= 10)
 freq_rare = rare/len(a)*100
 print(f"Товаров, встретившихся <= 10 раз: {rare}, они составляют {freq_rare:.1f}% от всех товаров")
 print(f"Суммарно на них приходится {rare_view} просмотров, что составляет {rare_view/sum(a.values())*100:.1f}% от всех просмотров")
@@ -127,6 +127,11 @@ def train_test_split(
 
 
 train_sessions, test_targets = train_test_split(sessions)
+
+train_freq = get_frequency(train_sessions)
+sorted_train_freq = sorted(train_freq.items(), key=lambda x: x[1], reverse=True)
+train_top_10_key = [i for i,q in sorted_train_freq[:10]]
+train_popular = [i for i, q in sorted_train_freq]
 
 
 def create_graph(train_sessions):
@@ -155,7 +160,24 @@ def create_graph(train_sessions):
 
 
 vertex, transition_counts, out_counts = create_graph(train_sessions)
+total_edges = sum(len(i) for i in transition_counts.values())
+avg_out_degree = np.mean(list(out_counts.values()))
+median_out_degree = np.median(list(out_counts.values()))
 
+print(f"Всего вершин: {len(vertex)}")
+print(f"Всего рёбер: {total_edges}")
+print(f"Средняя степень исхода: {avg_out_degree:.2f}, то есть каждый товар в среднем связан с 54 другими")
+print(f"Медиана степеней исхода: {median_out_degree:.2f}")
+print(f"Распределение переходов скошено вправо, у большинства товаров 15-20 вариантов продолжения, но есть несколько товаров, через которые проходят десятки переходов")
+
+plt.hist(list(out_counts.values()), bins=20)
+plt.title('Распределение степеней исхода вершин')
+plt.xlabel('Степень исхода')
+plt.ylabel('Количество вершин')
+plt.axvline(avg_out_degree, color='red', label=f'Среднее = {avg_out_degree:.1f}')
+plt.axvline(median_out_degree, color='black', label=f'Медиана = {median_out_degree:.1f}')
+plt.legend()
+plt.show()
 
 def p(i, j):
     if i not in out_counts or (out_counts[i] == 0):
@@ -168,17 +190,19 @@ def recommendation(train_sessions):
     for s in train_sessions:
         last = s[-1]
         if last not in out_counts or out_counts[last] == 0:
-            recs.append(top_10_key)
+            b = [i for i in train_popular if i != last]
+            recs.append(b[:10])
             continue
         possibility = []
         for i in vertex:
             if i == last:
                 continue
             prob = p(last, i)
-            possibility.append((i, prob))
+            if prob > 0:
+                possibility.append((i, prob))
         possibility.sort(key=lambda x: x[1], reverse=True)
         top_items = [item for item, prob in possibility[:10]]
-        for item in top_10_key:
+        for item in train_popular:
             if (len(top_items) >= 10):
                 break
             if item != last and item not in top_items:
@@ -192,7 +216,8 @@ for s in train_sessions:
     if s[-1] not in out_counts or (out_counts[s[-1]] == 0):
         cold_count += 1
 print(f"Доля холодных стартов в тестах: {cold_count/len(train_sessions):.1f}")
-print("Для каждого последнего товара есть переходы в обучении")
+if (cold_count == 0):
+    print("Для каждого последнего товара есть переходы в обучении")
 recommendations = recommendation(train_sessions)
 
 
@@ -218,7 +243,7 @@ def hit_at_k(
 hit_score = hit_at_k(recommendations, test_targets, k=10)
 print(f"Hit@10 модели: {hit_score:.4f}")
 
-baseline_recs = [top_10_key for _ in range(len(test_targets))]
+baseline_recs = [train_top_10_key for _ in range(len(test_targets))]
 baseline_hit = hit_at_k(baseline_recs, test_targets, k=10)
 print(f"Hit@10 бейзлайна: {baseline_hit:.4f}")
 
@@ -228,6 +253,6 @@ else:
     print("Модель не обходит бейзлайн")
 count_true = 0
 for t in test_targets:
-    if t in top_10_key:
+    if t in train_top_10_key:
         count_true += 1
 print(f"Из {len(test_targets)} тестовых целей {count_true} содержатся в топ-10 популярных")
